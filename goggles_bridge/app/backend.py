@@ -364,6 +364,9 @@ class Desktop:
             self._updating = False
             return dict(error="Couldn't install the update")
         self._quit()
+        if MAC:
+            # End the pywebview worker before it waits for a JavaScript reply from the closing window
+            raise SystemExit(0)
         return dict(ok=True)
 
     def open_link(self, name):
