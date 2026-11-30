@@ -69,6 +69,8 @@ Extract the ZIP and use its `bin\ffmpeg.exe`:
 - **App built from this source:** In Windows **Environment Variables**, set the user variable `GOGGLES_FFMPEG` to the full path to the extracted executable and restart the app.
 - **Command line:** Pass the full path to the extracted executable with `--ffmpeg`.
 
+For an optional separate desktop on Windows, install [Virtual Display Driver (VDD)](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases) and follow [Virtual display setup](docs/VIRTUAL-DISPLAY.md).
+
 On a Mac with Apple silicon and macOS 12.3 or later, download `GogglesBridge-VERSION.dmg` from [Releases](https://github.com/Ammaar-Alam/goggles-bridge/releases), and then drag Goggles Bridge to Applications. The setup guide asks for screen recording permission. Connect the goggles with a USB-A-to-USB-C cable.
 
 ![The Goggles Bridge window on a Mac, asking for screen recording permission. The numbers are simulated.](docs/images/app-window-mac.png)
