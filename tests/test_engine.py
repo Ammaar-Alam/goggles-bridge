@@ -267,8 +267,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(command[command.index('-profile:v')+1], 'constrained_baseline')
         settings = self.settings(capture='avfoundation')
         fail = lambda stderr: lambda command, **_: subprocess.CompletedProcess(command, 1, '', stderr)
-        self.assertIn('brew upgrade ffmpeg', check_encoder(settings, fail('Error opening output files: Filter not found')))
-        self.assertIn('screen recording', check_encoder(settings, fail('Error opening input files: Input/output error')))
+        self.assertIn('brew upgrade ffmpeg', check_encoder(settings, fail('Error opening output files: Filter not found'))[1])
+        self.assertIn('screen recording', check_encoder(settings, fail('Error opening input files: Input/output error'))[1])
 
     def test_windows_default_keeps_buffer_small_and_repeats_idr(self):
         settings = self.settings()
@@ -405,20 +405,71 @@ class EngineTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, code, '', stderr)
             return fake
         settings = self.settings()
-        self.assertIsNone(check_encoder(settings, run('', 0)))
+        self.assertEqual(check_encoder(settings, run('', 0)), (settings, None))
         stream = encoder_command(settings)
         self.assertEqual(stream[stream.index('-loglevel')+1], 'info')
         stream[stream.index('-loglevel')+1] = 'error'
-        self.assertEqual(calls[0][:-5], stream[:-3])
+        self.assertEqual(calls[0][:-7], stream[:-3])
+        self.assertEqual(calls[0][-7:-5], ['-abort_on', 'empty_output'])
         self.assertEqual(calls[0][-5:], ['-frames:v', '1', '-f', 'null', '-'])
-        self.assertIn('--capture ddagrab', check_encoder(settings, run('Error opening input files: Filter not found')))
-        self.assertIn('NVIDIA encoder', check_encoder(settings, run('Error opening output files: Encoder not found')))
-        self.assertIn('OpenEncodeSessionEx failed', check_encoder(settings, run('a\nb\nOpenEncodeSessionEx failed')))
+        self.assertIn('--capture ddagrab', check_encoder(settings, run('Error opening input files: Filter not found'))[1])
+        self.assertIn('NVIDIA encoder', check_encoder(settings, run('Error opening output files: Encoder not found'))[1])
+        self.assertIn('OpenEncodeSessionEx failed', check_encoder(settings, run('a\nb\nOpenEncodeSessionEx failed'))[1])
         stderr = ('Driver does not support the required nvenc API version\n'
                   'Error while opening encoder\nNo packets received\nConversion failed!')
-        problem = check_encoder(settings, run(stderr))
+        _, problem = check_encoder(settings, run(stderr))
         self.assertIn('FFmpeg 8.1', problem.splitlines()[0])
         self.assertIn(stderr.splitlines()[0], problem)
+
+    def test_automatic_encoder_uses_the_first_working_capture_and_keeps_overrides(self):
+        settings = self.settings(capture='ddagrab', display_index=2, fps=75, adaptive_quant=True)
+        errors = {'h264_nvenc': 'OpenEncodeSessionEx failed: unsupported device (2)',
+                  'h264_amf': 'Encoder not found', 'h264_qsv': 'No device'}
+        tried = []
+
+        def run(command, **_):
+            codec = command[command.index('-c:v')+1]
+            tried.append(codec)
+            error = errors.get(codec)
+            return subprocess.CompletedProcess(command, int(bool(error)), '', error or '')
+
+        selected, problem = check_encoder(settings, run, automatic=True)
+        self.assertIsNone(problem)
+        self.assertEqual(selected, replace(settings, encoder='x264', adaptive_quant=False))
+        self.assertEqual(tried, ['h264_nvenc', 'h264_amf', 'h264_qsv', 'libx264'])
+        errors['libx264'] = 'Encoder not found'
+        selected, problem = check_encoder(settings, run, automatic=True)
+        self.assertIsNone(selected)
+        self.assertIn('unsupported device', problem)
+        self.assertIn('no libx264 encoder', problem)
+        del errors['h264_qsv']
+        tried.clear()
+        selected, problem = check_encoder(settings, run, automatic=True)
+        self.assertEqual(selected.encoder, 'qsv')
+        self.assertNotIn('libx264', tried)
+        tried.clear()
+        self.assertIn('NVENC is unavailable', check_encoder(settings, run)[1])
+        self.assertEqual(tried, ['h264_nvenc'])
+        errors['h264_nvenc'] = 'Error opening input: Invalid argument'
+        tried.clear()
+        self.assertIn('display', check_encoder(settings, run, automatic=True)[1])
+        self.assertEqual(tried, ['h264_nvenc'])
+
+    def test_quick_sync_and_cpu_use_nv12_with_bounded_low_delay_output(self):
+        for encoder, codec in (('qsv', 'h264_qsv'), ('x264', 'libx264')):
+            for capture in ('gfxcapture', 'ddagrab'):
+                command = encoder_command(self.settings(encoder=encoder, capture=capture))
+                vf = command[command.index('-vf')+1]
+                self.assertTrue(vf.startswith('hwdownload,format=bgra,'))
+                self.assertIn('format=nv12', vf)
+                for key, value in (('-c:v', codec), ('-aud', '1'), ('-bf', '0'), ('-g', '300'),
+                                   ('-profile:v', 'high'), ('-bufsize', '400000')):
+                    self.assertEqual(command[command.index(key)+1], value)
+                if encoder == 'qsv':
+                    self.assertEqual(command[command.index('-async_depth')+1], '1')
+                    self.assertEqual(command[command.index('-level:v')+1], '51')
+                with self.assertRaisesRegex(ValueError, 'NVENC or AMF'):
+                    self.settings(encoder=encoder, adaptive_quant=True)
 
     def test_amf_encoder_contract_and_detection(self):
         command = encoder_command(self.settings(encoder='amf', capture='gfxcapture', preset='p1',
@@ -455,5 +506,5 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((self.settings().encoder, self.settings().capture), ('nvenc', 'gfxcapture'))
         amf_settings = self.settings(encoder='amf')
         fail =lambda stderr: lambda command, **_: subprocess.CompletedProcess(command, 1, '', stderr)
-        self.assertIn('AMD AMF encoder', check_encoder(amf_settings, fail('Encoder not found')))
-        self.assertIn('AMD AMF driver', check_encoder(amf_settings, fail('SubmitInput() failed')))
+        self.assertIn('AMD AMF encoder', check_encoder(amf_settings, fail('Encoder not found'))[1])
+        self.assertIn('AMD AMF driver', check_encoder(amf_settings, fail('SubmitInput() failed'))[1])

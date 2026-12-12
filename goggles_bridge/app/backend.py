@@ -114,7 +114,7 @@ def screen_access(request=False):
 
 
 def default_options():
-    # encoder stays None, so the engine detects NVENC or AMF; Windows capture follows that encoder
+    # Keep the encoder automatic across starts, even when a fallback works
     capture = 'screencapturekit' if MAC else BridgeSettings(None, None).capture
     return {name: (capture if name == 'capture' else getattr(BridgeSettings, name)) for name in OPTIONS}
 
@@ -223,6 +223,7 @@ class Desktop:
         return dict(app=dict(name=APP_NAME, version=__version__, platform=sys.platform, updatable=UPDATABLE),
                     checks=checks, displays=self._displays, options=dict(self._options),
                     choices=dict(fps=CHOICES['fps'], capture=CAPTURES, preset=CHOICES['preset'],
+                                 encoder=(None, *CHOICES['encoder']),
                                  keyframe_seconds=CHOICES['keyframe_seconds'], h264_profile=CHOICES['h264_profile'],
                                  usb_write_size=CHOICES['usb_write_size'], bitrates=self._bitrates()),
                     frame_limit=MAX_FRAME_BYTES, onboarded=self._onboarded, **state)
@@ -261,8 +262,9 @@ class Desktop:
             settings = self._settings({})
             log = data_dir()/'logs'/f'{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}.jsonl'
             self._stop.clear()
-            self._state.update(phase='checking', problem=None, stats=None, oversize=0, log=str(log))
-            self._thread = threading.Thread(target=self._run, args=(settings, log), daemon=True)
+            self._state.update(phase='checking', problem=None, stats=None, encoder=None, oversize=0, log=str(log))
+            self._thread = threading.Thread(target=self._run, args=(settings, log, self._options['encoder'] is None),
+                                            daemon=True)
             self._thread.start()
         return dict(ok=True)
 
@@ -274,11 +276,11 @@ class Desktop:
         with self._lock:
             self._state.update(phase='error', problem=dict(code=problem_code(message), message=message))
 
-    def _run(self, settings, log):
+    def _run(self, settings, log, automatic):
         try:
             if self._probe:
                 self._probe.join(5)  # the stream needs the USB interface to itself
-            problem = self._check(settings)
+            settings, problem = self._check(settings, automatic=automatic)
             if problem:
                 with self._lock:
                     self._state.update(phase='error', problem=dict(code='encoder', message=problem))
@@ -296,7 +298,9 @@ class Desktop:
         event = row['event']
         with self._lock:
             state = self._state
-            if event == 'waiting':
+            if event == 'starting':
+                state['encoder'] = row['encoder']
+            elif event == 'waiting':
                 state.update(phase='waiting', problem=dict(code=problem_code(row['message']), message=row['message']))
             elif event == 'connected':
                 state.update(phase='connecting', problem=None)

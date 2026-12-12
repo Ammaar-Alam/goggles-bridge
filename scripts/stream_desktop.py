@@ -65,14 +65,14 @@ def main():
     parser.add_argument('--dll', type=Path,
                         help='Windows only: DJI x64 libusb0_device.dll (default: DJI_USB_DLL or the installed driver copy)')
     parser.add_argument('--ffmpeg', type=Path, default=os.environ.get('GOGGLES_FFMPEG') or find_program('ffmpeg'),
-                        help='FFmpeg executable with NVENC, AMF or VideoToolbox and the chosen capture (default: GOGGLES_FFMPEG or PATH)')
+                        help='FFmpeg executable with the chosen encoder and capture (default: GOGGLES_FFMPEG or PATH)')
     parser.add_argument('--python-deps', type=Path, help='Optional directory containing PyUSB 1.3.1')
     parser.add_argument('--fps', type=int, choices=CHOICES['fps'], default=BridgeSettings.fps,
                         help='Target encoder frame rate (default: %(default)s)')
     parser.add_argument('--bitrate-mbps', type=int, choices=CHOICES['bitrate_mbps'],
                         help='Video bitrate (Windows default: 24 at 60 fps, 30 at 75 fps, otherwise 32; macOS: 20 Mbps)')
     parser.add_argument('--aq', dest='adaptive_quant', action='store_true',
-                        help='Turn on adaptive quantization (Windows only)')
+                        help='Turn on adaptive quantization for NVENC or AMF')
     parser.add_argument('--capture', choices=('screencapturekit', 'avfoundation') if MAC else ('gfxcapture', 'ddagrab'),
                         default=MAC_CAPTURE if MAC else BridgeSettings.capture,
                         help='Windows: Graphics Capture with GPU scaling, or Desktop Duplication with CPU scaling '
@@ -85,7 +85,7 @@ def main():
                         help='Zero-based monitor index')
     parser.add_argument('--hide-cursor', dest='show_cursor', action='store_false')
     parser.add_argument('--encoder', choices=CHOICES['encoder'], default=BridgeSettings.encoder,
-                        help='Windows hardware encoder: NVIDIA NVENC or AMD AMF (default: auto-detected)')
+                        help='Windows: NVIDIA NVENC, AMD AMF, Intel Quick Sync or CPU (default: test hardware, then CPU)')
     parser.add_argument('--preset', choices=CHOICES['preset'], default=BridgeSettings.preset,
                         help='Windows encoder preset (default: %(default)s)')
     parser.add_argument('--h264-profile', choices=CHOICES['h264_profile'], default=BridgeSettings.h264_profile,
@@ -151,10 +151,12 @@ def main():
     try:
         settings = BridgeSettings(**{field.name: getattr(args, field.name) for field in fields(BridgeSettings)})
         print('Checking screen capture...', flush=True)
-        problem = check_encoder(settings)
+        settings, problem = check_encoder(settings, automatic=args.encoder is None)
         if problem:
             print(problem, file=sys.stderr)
             return 1
+        if settings.windows:
+            print(f'Encoder: {settings.encoder}', flush=True)
         engine = BridgeEngine(settings, log_path, on_event=report, stop_event=stop,
             stop_file=args.stop_file, duration=args.seconds, reconnect=not args.no_reconnect)
         previous_handler = signal.signal(signal.SIGINT, lambda *_: stop.set())
