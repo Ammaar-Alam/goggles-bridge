@@ -1,6 +1,6 @@
 """Capture the desktop and stream H.264 over the Goggles 2 PC USB route."""
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 import json
@@ -28,7 +28,7 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 WINGET_LINKS = Path(os.environ.get('LOCALAPPDATA', ''), 'Microsoft', 'WinGet', 'Links')
 CHOICES = dict(fps=(60, 75, 90, 100), bitrate_mbps=(8, 10, 12, 16, 20, 24, 30, 32, 40),
                capture=('gfxcapture', 'ddagrab', 'avfoundation', 'screencapturekit'), preset=('p1', 'p4'),
-               encoder=('nvenc', 'amf'),
+               encoder=('nvenc', 'amf', 'qsv', 'x264'),
                keyframe_seconds=(1, 3), h264_profile=('baseline', 'high'), usb_write_size=USB_WRITE_SIZES)
 # Goggles 2 displayed frames up to 49 KB, but keyframes of about 65 KB froze it or left it
 # black until a power cycle. The encoder buffer is capped at this size, and larger frames aren't sent
@@ -46,7 +46,7 @@ SILENT_SECONDS = 5
 
 
 def default_windows_encoder(system_root=None):
-    """Detect the default Windows hardware H.264 encoder ('nvenc' or 'amf')."""
+    """Use driver hints only to choose which encoder to test first."""
     sys32 = Path(system_root or os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
     if (sys32 / 'nvEncodeAPI64.dll').is_file():
         return 'nvenc'
@@ -78,12 +78,12 @@ class BridgeSettings:
     h264_profile: str = 'high'
     # NVENC spatial and temporal or AMF variance-based adaptive quantization, off until its goggles latency is measured
     adaptive_quant: bool = False
-    # None detects the installed Windows encoder
+    # None starts with the preferred Windows encoder
     encoder: str | None = None
 
     @property
     def windows(self):
-        """Windows captures encode with NVENC or AMF and skip frames over the goggles' size limit."""
+        """Windows captures skip frames over the goggles' size limit."""
         return self.capture in WINDOWS_CAPTURES
 
     def __post_init__(self):
@@ -108,8 +108,8 @@ class BridgeSettings:
                 raise ValueError(f'{name} must be a boolean')
         for name in CHOICES:
             check(name)
-        if self.adaptive_quant and not self.windows:
-            raise ValueError('Adaptive quantization needs a Windows encoder (NVENC or AMF)')
+        if self.adaptive_quant and (not self.windows or self.encoder not in ('nvenc', 'amf')):
+            raise ValueError('Adaptive quantization needs NVENC or AMF')
         # shortcut: only the NVENC buffer cap is verified on goggles, so macOS keeps the earlier
         # 24 Mbps ceiling and its frames are never skipped; lift both once a Mac cap is verified
         if not self.windows and self.bitrate_mbps > 24:
@@ -140,9 +140,12 @@ def encoder_command(settings, frames=0):
     # More NVENC bitrate must not enlarge the previous 20 Mbps buffer budget
     vbv = min(min(bitrate, 20_000_000)*2//settings.fps, MAX_VBV_BITS) if settings.windows else bitrate*2//settings.fps
     period = settings.fps*settings.keyframe_seconds
+    level = '4.2' if settings.fps == 60 else '5.1'
+    if settings.windows and settings.encoder == 'qsv':
+        # Quick Sync takes the integer H.264 level_idc
+        level = level.replace('.', '')
     rate = ['-b:v', str(bitrate), '-maxrate', str(bitrate), '-bufsize', str(vbv), '-bf', '0',
-            '-g', str(period), '-level:v', '4.2' if settings.fps == 60 else '5.1',
-            '-flush_packets', '1']
+            '-g', str(period), '-level:v', level, '-flush_packets', '1']
     command = [str(Path(settings.ffmpeg).resolve()), '-hide_banner', '-nostdin', '-loglevel',
                'error' if frames and settings.windows else 'info']
     if settings.capture == 'avfoundation':
@@ -170,10 +173,15 @@ def encoder_command(settings, frames=0):
                       f"st(0,max(ld(0)+1/{settings.fps},pts*TB));1,0))',"
                       # Compact capture gaps so CFR does not replay stale pictures to catch up
                       f'setpts=N/({settings.fps}*TB):strip_fps=1')
-            # h264_amf rejects D3D11 capture frames, and downloading before pacing used less CPU than after
-            vf = f'hwdownload,format=bgra,format=nv12,{pacing}' if settings.encoder == 'amf' else pacing
-            command += ['-f', 'lavfi', '-i', source, '-vf', vf,
-                        '-r', str(settings.fps), '-fps_mode', 'cfr']
+            download = 'hwdownload,format=bgra,format=nv12'
+            if settings.encoder in ('qsv', 'x264'):
+                # Keep capture in the same graph so slow downloads cannot build a lavfi input backlog
+                command += ['-filter_complex', f'{source},{pacing},{download}']
+            else:
+                # Downloading before pacing used less CPU with AMF
+                vf = f'{download},{pacing}' if settings.encoder == 'amf' else pacing
+                command += ['-f', 'lavfi', '-i', source, '-vf', vf]
+            command += ['-r', str(settings.fps), '-fps_mode', 'cfr']
         else:
             source = (f'ddagrab=output_idx={settings.display_index}:framerate={settings.fps}'
                       f':draw_mouse={int(settings.show_cursor)}')
@@ -188,7 +196,6 @@ def encoder_command(settings, frames=0):
             bufsize = str(min(bitrate * 2 // settings.fps, MAX_AMF_VBV_BITS))
             profile = 'constrained_baseline' if settings.h264_profile == 'baseline' else 'high'
             quality = 'speed' if settings.preset == 'p1' else 'balanced'
-            level = '4.2' if settings.fps == 60 else '5.1'
             command += ['-an', '-c:v', 'h264_amf', '-usage', 'transcoding', '-latency', '1',
                         '-quality', quality, '-rc', 'cbr', '-b:v', str(bitrate), '-maxrate', str(bitrate),
                         '-bufsize', bufsize, '-max_au_size', bufsize, '-preencode', '1', '-qmin', str(AMF_QMIN),
@@ -198,6 +205,13 @@ def encoder_command(settings, frames=0):
             command += ['-bf', '0', '-g', gop, '-header_spacing', gop,
                         '-profile:v', profile, '-level', level,
                         '-aud', '1', '-forced_idr', '1', '-flush_packets', '1']
+        elif settings.encoder == 'qsv':
+            command += ['-an', '-c:v', 'h264_qsv', '-preset', 'veryfast' if settings.preset == 'p1' else 'medium',
+                        '-async_depth', '1', '-aud', '1',
+                        '-profile:v', settings.h264_profile, *rate]
+        elif settings.encoder == 'x264':
+            command += ['-an', '-c:v', 'libx264', '-preset', 'ultrafast' if settings.preset == 'p1' else 'veryfast',
+                        '-tune', 'zerolatency', '-aud', '1', '-profile:v', settings.h264_profile, *rate]
         else:
             command += ['-an', '-c:v', 'h264_nvenc', '-preset', settings.preset, '-tune', 'ull', '-rc', 'cbr',
                         '-zerolatency', '1', '-delay', '0', '-profile:v', settings.h264_profile, *rate,
@@ -216,37 +230,60 @@ def encoder_command(settings, frames=0):
     if settings.low_latency:
         command += ['-thread_queue_size', '1']
     if frames:
+        if settings.windows:
+            command += ['-abort_on', 'empty_output']
         return command + ['-frames:v', str(frames), '-f', 'null', '-']
     return command + ['-f', 'avi' if settings.low_latency else 'h264', 'pipe:1']
 
 
-def check_encoder(settings, run=subprocess.run):
-    """Encode one captured frame and return a setup problem, or None if the encoder can stream."""
-    command = encoder_command(settings, frames=1)
-    try:
-        result = run(command, capture_output=True, text=True, errors='replace', timeout=30, creationflags=NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        return 'No frame was captured within 30 seconds'
-    if result.returncode == 0:
-        return None
-    lines = result.stderr.strip().splitlines()
+def check_encoder(settings, run=subprocess.run, *, automatic=False):
+    """Return the settings that encoded a frame, or the setup error."""
+    candidates = [settings.encoder]
+    if automatic and settings.windows:
+        candidates.extend(name for name in CHOICES['encoder'] if name != settings.encoder)
+    problems = []
+    for name in candidates:
+        candidate = settings if name == settings.encoder else replace(
+            settings, encoder=name, adaptive_quant=settings.adaptive_quant and name in ('nvenc', 'amf'))
+        command = encoder_command(candidate, frames=1)
+        try:
+            result = run(command, capture_output=True, text=True, errors='replace', timeout=30, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            return None, 'No frame was captured within 30 seconds'
+        if result.returncode == 0:
+            return candidate, None
+        problem = _encoder_problem(candidate, result.stderr)
+        if len(candidates) == 1 or 'Error opening input' in result.stderr or 'Filter not found' in result.stderr:
+            return None, problem
+        problems.append(f'{name}: {problem}')
+    return None, 'No working H.264 encoder found. Check the display and FFmpeg build.\n' + '\n'.join(problems)
+
+
+def _encoder_problem(settings, stderr):
+    lines = stderr.strip().splitlines()
     details = '\n  '.join(lines[:8] if settings.windows else lines[-3:])
     if settings.capture == 'screencapturekit':
         return f'Screen capture test failed.\n  {details}'
     if settings.capture == 'avfoundation':
-        if 'Filter not found' in result.stderr or 'Encoder not found' in result.stderr:
+        if 'Filter not found' in stderr or 'Encoder not found' in stderr:
             return 'This FFmpeg build lacks VideoToolbox support. Update it with "brew upgrade ffmpeg"'
         return ('FFmpeg test encode failed. In System Settings > Privacy & Security, allow screen recording '
                 f'for this terminal, and check the --display index.\n  {details}')
-    if 'Filter not found' in result.stderr:
+    if 'Filter not found' in stderr:
         return (f'This FFmpeg build has no {settings.capture} capture. '
                 'Update it with "winget upgrade Gyan.FFmpeg", or try --capture ddagrab')
-    vendor = 'AMD AMF' if settings.encoder == 'amf' else 'NVIDIA'
-    if 'Encoder not found' in result.stderr:
+    if 'Error opening input' in stderr:
+        return f'Cannot capture this display. Check the display and capture method.\n  {details}'
+    vendor = {'nvenc': 'NVIDIA', 'amf': 'AMD AMF', 'qsv': 'Intel Quick Sync', 'x264': 'libx264'}[settings.encoder]
+    if 'Encoder not found' in stderr:
         return f'This FFmpeg build has no {vendor} encoder. Install it with "winget install Gyan.FFmpeg"'
-    if settings.encoder == 'nvenc' and 'Driver does not support the required nvenc API version' in result.stderr:
+    if settings.encoder == 'x264':
+        return f'CPU encoding failed. Check the display and FFmpeg build.\n  {details}'
+    if settings.encoder == 'nvenc' and 'Driver does not support the required nvenc API version' in stderr:
         return ('Update your NVIDIA driver. For GTX 10-series cards, try FFmpeg 8.1 if the latest driver still fails.'
                 f'\n  {details}')
+    if settings.encoder == 'nvenc' and ('unsupported device' in stderr or 'No capable devices found' in stderr):
+        return f'NVENC is unavailable on this GPU. Try Automatic, Intel Quick Sync or CPU.\n  {details}'
     return f'FFmpeg test encode failed. Check the {vendor} driver and --display index.\n  {details}'
 
 

@@ -42,7 +42,7 @@ class AppTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def app(self, events=(), check=lambda settings: None, checks=READY):
+    def app(self, events=(), check=lambda settings, automatic: (settings, None), checks=READY):
         engine = type('Engine', (FakeEngine,), dict(events=events))
         app = Desktop(settings_path=self.settings_path, engine_factory=engine, check=check, identify=lambda: None)
         app._preflight = lambda: checks
@@ -114,7 +114,7 @@ class AppTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         ready = dict(event='ready', model='DJI Goggles 2', identity='E3T ZV900 AC Dec 24 2024|12:34:04')
         engine = type('Engine', (FakeEngine,), dict(events=(ready, dict(event='streaming', encoder_pid=1, gpu_realtime=True))))
-        app = Desktop(settings_path=self.settings_path, engine_factory=engine, check=lambda settings: None,
+        app = Desktop(settings_path=self.settings_path, engine_factory=engine, check=lambda settings, automatic: (settings, None),
                       identify=lambda: found[0])
         app._ffmpeg = present
         self.addCleanup(lambda: (app.stop(), app._thread and app._thread.join(5)))
@@ -149,7 +149,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(problem_code(message), code)
 
     def test_failed_capture_check_and_missing_tools_stop_before_usb(self):
-        app = self.app(check=lambda settings: 'FFmpeg test encode failed.\n  detail')
+        app = self.app(check=lambda settings, automatic: (None, 'FFmpeg test encode failed.\n  detail'))
         app.start()
         state = self.wait_for(app, 'error')
         self.assertEqual(state['problem'], dict(code='encoder', message='FFmpeg test encode failed.\n  detail'))
@@ -158,6 +158,28 @@ class AppTests(unittest.TestCase):
             self.assertEqual(app.start(), dict(ok=False))
             self.assertEqual(app.snapshot()['problem']['code'], name)
             self.assertIsNone(app._thread)
+
+    def test_windows_encoder_choice_persists_but_automatic_fallback_does_not(self):
+        def check(settings, automatic):
+            self.assertTrue(automatic)
+            return backend.BridgeSettings(None, None, encoder='qsv'), None
+
+        app = self.app(check=check)
+        app.set_options(dict(capture='gfxcapture', encoder='x264'))
+        self.assertEqual(self.app().snapshot()['options']['encoder'], 'x264')
+        app.set_options(dict(encoder=None))
+        app._engine_factory = mock.Mock()
+        app.start()
+        app._thread.join(5)
+        self.assertEqual(app._engine_factory.call_args.args[0].encoder, 'qsv')
+        self.assertIsNone(self.app().snapshot()['options']['encoder'])
+
+    def test_diagnostics_identify_the_automatic_encoder(self):
+        app = self.app()
+        app._event(dict(event='starting', encoder='qsv'))
+        with mock.patch.object(backend, 'WINDOWS', True), mock.patch.object(backend.subprocess, 'run'):
+            app._ffmpeg = None
+            self.assertIn('Selected encoder: qsv', app.diagnostics())
 
     def test_options_follow_the_engine_rules_and_persist(self):
         app = self.app()

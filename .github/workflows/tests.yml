@@ -19,3 +19,32 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: xcrun swiftc -O -o "$RUNNER_TEMP/mac-capture" goggles_bridge/mac_capture.swift
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-app.txt pyinstaller==6.22.3
+      - run: python packaging/build_windows.py
+      - name: Test with bundled FFmpeg
+        env:
+          GOGGLES_FFMPEG: dist/Goggles Bridge/ffmpeg/ffmpeg.exe
+        run: |
+          $encoders = & $env:GOGGLES_FFMPEG -hide_banner -encoders
+          if (-not ($encoders -match 'h264_qsv')) { throw 'Missing Intel Quick Sync encoder' }
+          python -m unittest discover -s tests -v
+      - name: Check packaged window
+        run: |
+          $app = Start-Process 'dist/Goggles Bridge/Goggles Bridge.exe' -ArgumentList '--self-test' -PassThru -Wait
+          exit $app.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: windows-test-build
+          path: dist/GogglesBridge-*-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
