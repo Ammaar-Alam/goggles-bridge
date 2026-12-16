@@ -174,6 +174,13 @@ class AppTests(unittest.TestCase):
         self.assertEqual(app._engine_factory.call_args.args[0].encoder, 'qsv')
         self.assertIsNone(self.app().snapshot()['options']['encoder'])
 
+    def test_diagnostics_identify_the_automatic_encoder(self):
+        app = self.app()
+        app._event(dict(event='starting', encoder='qsv'))
+        with mock.patch.object(backend, 'WINDOWS', True), mock.patch.object(backend.subprocess, 'run'):
+            app._ffmpeg = None
+            self.assertIn('Selected encoder: qsv', app.diagnostics())
+
     def test_options_follow_the_engine_rules_and_persist(self):
         app = self.app()
         # Windows capture, so the bitrate rules are the same on every test host

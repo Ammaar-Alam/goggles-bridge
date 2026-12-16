@@ -173,10 +173,15 @@ def encoder_command(settings, frames=0):
                       f"st(0,max(ld(0)+1/{settings.fps},pts*TB));1,0))',"
                       # Compact capture gaps so CFR does not replay stale pictures to catch up
                       f'setpts=N/({settings.fps}*TB):strip_fps=1')
-            # Only NVENC takes D3D11 frames directly, downloading before pacing used less CPU with AMF
-            vf = f'hwdownload,format=bgra,format=nv12,{pacing}' if settings.encoder != 'nvenc' else pacing
-            command += ['-f', 'lavfi', '-i', source, '-vf', vf,
-                        '-r', str(settings.fps), '-fps_mode', 'cfr']
+            download = 'hwdownload,format=bgra,format=nv12'
+            if settings.encoder in ('qsv', 'x264'):
+                # Keep capture in the same graph so slow downloads cannot build a lavfi input backlog
+                command += ['-filter_complex', f'{source},{pacing},{download}']
+            else:
+                # Downloading before pacing used less CPU with AMF
+                vf = f'{download},{pacing}' if settings.encoder == 'amf' else pacing
+                command += ['-f', 'lavfi', '-i', source, '-vf', vf]
+            command += ['-r', str(settings.fps), '-fps_mode', 'cfr']
         else:
             source = (f'ddagrab=output_idx={settings.display_index}:framerate={settings.fps}'
                       f':draw_mouse={int(settings.show_cursor)}')

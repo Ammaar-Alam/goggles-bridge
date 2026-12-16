@@ -324,6 +324,8 @@ class Desktop:
                  f'FFmpeg: {self._ffmpeg}', f'Checks: {json.dumps(self._preflight())}',
                  f'Options: {json.dumps(self._options)}',
                  f"State: {state['phase']} {json.dumps(state['problem'])} {json.dumps(self._device or None)}"]
+        if WINDOWS and state.get('encoder'):
+            lines.append(f"Selected encoder: {state['encoder']}")
         if self._ffmpeg and self._ffmpeg.is_file():
             version = subprocess.run([str(self._ffmpeg), '-hide_banner', '-version'], capture_output=True, text=True,
                                      errors='replace', timeout=10, creationflags=NO_WINDOW).stdout.splitlines()

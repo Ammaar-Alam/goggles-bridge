@@ -459,8 +459,14 @@ class EngineTests(unittest.TestCase):
         for encoder, codec in (('qsv', 'h264_qsv'), ('x264', 'libx264')):
             for capture in ('gfxcapture', 'ddagrab'):
                 command = encoder_command(self.settings(encoder=encoder, capture=capture))
-                vf = command[command.index('-vf')+1]
-                self.assertTrue(vf.startswith('hwdownload,format=bgra,'))
+                if capture == 'gfxcapture':
+                    self.assertNotIn('-i', command)
+                    vf = command[command.index('-filter_complex')+1]
+                    self.assertTrue(vf.startswith('gfxcapture='))
+                    self.assertLess(vf.index('select='), vf.index('hwdownload,format=bgra,'))
+                else:
+                    vf = command[command.index('-vf')+1]
+                    self.assertTrue(vf.startswith('hwdownload,format=bgra,'))
                 self.assertIn('format=nv12', vf)
                 for key, value in (('-c:v', codec), ('-aud', '1'), ('-bf', '0'), ('-g', '300'),
                                    ('-profile:v', 'high'), ('-bufsize', '400000')):

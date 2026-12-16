@@ -11,10 +11,14 @@ from goggles_bridge.engine import BridgeSettings, MAX_FRAME_BYTES, check_encoder
 
 def synthetic_capture(command, **kwargs):
     # Replace only the D3D11 source and download with generated BGRA frames
-    source = command.index('-i')+1
-    command[source] = 'testsrc2=size=1920x1080:rate=60,format=bgra'
-    vf = command.index('-vf')+1
-    command[vf] = command[vf].removeprefix('hwdownload,')
+    source = 'testsrc2=size=1920x1080:rate=120,format=bgra'
+    if '-filter_complex' in command:
+        graph = command.index('-filter_complex')+1
+        command[graph] = source + ',' + command[graph].split(',', 1)[1].replace('hwdownload,', '')
+    else:
+        command[command.index('-i')+1] = source
+        vf = command.index('-vf')+1
+        command[vf] = command[vf].removeprefix('hwdownload,')
     return subprocess.run(command, **kwargs)
 
 
