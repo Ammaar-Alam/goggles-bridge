@@ -163,6 +163,8 @@ def encoder_command(settings, frames=0):
                     # VideoToolbox writes no AUDs, which both frame readers need
                     '-bsf:v', 'h264_metadata=aud=insert']
     else:
+        # Keep capture in the same graph so slow downloads cannot build a lavfi input backlog
+        one_graph = settings.encoder in ('qsv', 'x264')
         if settings.capture == 'gfxcapture':
             source = (f'gfxcapture=monitor_idx={settings.display_index}:max_framerate={settings.capture_fps}'
                       f':width={WIDTH}:height={HEIGHT}:resize_mode=scale_aspect:scale_mode=bicubic'
@@ -174,8 +176,7 @@ def encoder_command(settings, frames=0):
                       # Compact capture gaps so CFR does not replay stale pictures to catch up
                       f'setpts=N/({settings.fps}*TB):strip_fps=1')
             download = 'hwdownload,format=bgra,format=nv12'
-            if settings.encoder in ('qsv', 'x264'):
-                # Keep capture in the same graph so slow downloads cannot build a lavfi input backlog
+            if one_graph:
                 command += ['-filter_complex', f'{source},{pacing},{download}']
             else:
                 # Downloading before pacing used less CPU with AMF
@@ -185,10 +186,11 @@ def encoder_command(settings, frames=0):
         else:
             source = (f'ddagrab=output_idx={settings.display_index}:framerate={settings.fps}'
                       f':draw_mouse={int(settings.show_cursor)}')
-            command += ['-f', 'lavfi', '-i', source, '-vf',
-                        f'hwdownload,format=bgra,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:'
-                        f'flags=fast_bilinear:out_color_matrix=bt601,'
-                        f'pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=nv12']
+            vf = (f'hwdownload,format=bgra,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:'
+                  f'flags=fast_bilinear:out_color_matrix=bt601,'
+                  f'pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=nv12')
+            command += (['-filter_complex', f'{source},{vf}'] if one_graph else
+                        ['-f', 'lavfi', '-i', source, '-vf', vf])
         if settings.encoder == 'amf':
             # Periodic IDRs, not intra refresh: with -intra_refresh_mb, AMF sends only the first IDR and
             # Goggles 2 (firmware 01.14) stayed black, though FFmpeg decodes that stream correctly
