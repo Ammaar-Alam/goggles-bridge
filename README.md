@@ -60,14 +60,14 @@ To stream from Windows without installing Python or FFmpeg, use the Goggles Brid
 
 The app requires 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
 
-In builds after 0.3.2, leave **Advanced > Encoder** on **Automatic** or select an encoder to use it exclusively. On laptops without NVENC, such as the GeForce MX350, try **Intel Quick Sync** if available or **CPU (x264)**. If CPU encoding slows your simulator, try 60 fps.
+Leave **Advanced > Encoder** on **Automatic** or select an encoder to use it exclusively. On laptops without NVENC, such as the GeForce MX350, try **Intel Quick Sync** if available or **CPU (x264)**. If CPU encoding slows your simulator, try 60 fps.
 
 If FFmpeg says your NVIDIA driver is too old, install the newest driver available for your GPU and retry. GTX 1060 and 1080 users whose drivers couldn't run the bundled FFmpeg reported success with `ffmpeg-8.1-full_build.zip` from [Gyan's FFmpeg 8.1 release](https://github.com/GyanD/codexffmpeg/releases/tag/8.1).
 
 Extract the ZIP and use its `bin\ffmpeg.exe`:
 
 - **App 0.3.0:** Quit Goggles Bridge, replace `ffmpeg\ffmpeg.exe` in the app's installation folder with the extracted executable, and reopen the app.
-- **App built from this source:** In Windows **Environment Variables**, set the user variable `GOGGLES_FFMPEG` to the full path to the extracted executable and restart the app.
+- **App 0.3.1 or later:** In Windows **Environment Variables**, set the user variable `GOGGLES_FFMPEG` to the full path to the extracted executable and restart the app.
 - **Command line:** Pass the full path to the extracted executable with `--ffmpeg`.
 
 For an optional separate desktop on Windows, install [Virtual Display Driver (VDD)](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases) and follow [Virtual display setup](docs/VIRTUAL-DISPLAY.md).
