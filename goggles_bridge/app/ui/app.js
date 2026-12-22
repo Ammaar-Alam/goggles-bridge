@@ -9,6 +9,7 @@
   };
   const NAMES = {
     capture: CAPTURE,
+    encoder: { '': 'Automatic', nvenc: 'NVIDIA NVENC', amf: 'AMD AMF', qsv: 'Intel Quick Sync', x264: 'CPU (x264)' },
     keyframe_seconds: { 1: '1 second', 3: '3 seconds' },
     h264_profile: { high: 'High', baseline: 'Baseline' },
     preset: { p1: 'p1', p4: 'p4' },
@@ -23,6 +24,8 @@
     { key: 'show_cursor', label: 'Mouse pointer', kind: 'switch' },
   ];
   const ADVANCED = [
+    { key: 'encoder', label: 'Encoder', kind: 'select', windows: true,
+      info: 'Automatic tries hardware encoders first, then the CPU. If CPU encoding slows your simulator, try 60 fps.' },
     { key: 'capture', label: 'Capture method', kind: 'select', windows: true,
       info: 'Windows Graphics Capture scales the picture on the GPU. Desktop Duplication scales it on the CPU. Use it if capture fails. With more than one graphics adapter, Desktop Duplication can number displays differently from the Display setting.' },
     { key: 'keyframe_seconds', label: 'Keyframe interval', kind: 'select',
@@ -160,6 +163,7 @@
     } else if (live) {
       [headline, look] = [`Streaming to ${s.device ? s.device.model : 'the goggles'}`, 'streaming'];
       subline = `1920 × 1080 at ${o.fps} fps and ${bitrate} Mbps.`;
+      if (s.app.platform === 'win32' && s.encoder) subline += ` ${NAMES.encoder[s.encoder]}`;
       action = { label: 'Stop', kind: 'stop', run: stop };
     } else if (active(s)) {
       [headline, subline] = BUSY[phase] || ['Starting', ''];
@@ -229,7 +233,9 @@
         control.setAttribute('aria-label', row.label);
         control.onchange = () => {
           const raw = control.value;
-          setOptions({ [row.key]: raw === '' ? null : Number.isNaN(Number(raw)) ? raw : Number(raw) });
+          const options = { [row.key]: raw === '' ? null : Number.isNaN(Number(raw)) ? raw : Number(raw) };
+          if (row.key === 'encoder' && ['qsv', 'x264'].includes(raw)) options.adaptive_quant = false;
+          setOptions(options);
         };
       } else if (row.kind === 'switch') {
         const input = el('input', { type: 'checkbox', role: 'switch' });
@@ -321,9 +327,10 @@
     const rates = s.choices.bitrates[o.fps];
     fill('bitrate_mbps', [null, ...rates.allowed],
       { '': `Automatic (${rates.auto} Mbps)`, ...Object.fromEntries(rates.allowed.map(r => [r, `${r} Mbps`])) }, o.bitrate_mbps);
-    for (const key of ['capture', 'keyframe_seconds', 'h264_profile', 'preset', 'usb_write_size']) {
+    for (const key of ['encoder', 'capture', 'keyframe_seconds', 'h264_profile', 'preset', 'usb_write_size']) {
       fill(key, s.choices[key], NAMES[key], o[key]);
     }
+    if (['qsv', 'x264'].includes(locked ? s.encoder ?? o.encoder : o.encoder)) controls.adaptive_quant.closest('.row').hidden = true;
     for (const key of ['show_cursor', 'adaptive_quant', 'low_latency']) $('input', controls[key]).checked = Boolean(o[key]);
   }
 

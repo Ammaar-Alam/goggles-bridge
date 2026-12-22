@@ -18,7 +18,7 @@ Goggles Bridge streams a Windows or Mac display to DJI Goggles 2 or DJI Goggles 
 
 The desktop app for Windows and Mac includes a setup guide and installs updates from its window.
 
-At 1080p100, the median monitor-to-lens delay is about 12 ms on Windows and about 10 ms on macOS. For more information, see [Measure video delay](docs/LATENCY.md).
+At 1080p100, the median monitor-to-lens delay is about 12 ms on Windows with NVENC and about 10 ms on macOS. For more information, see [Measure video delay](docs/LATENCY.md).
 
 ## Supported goggles
 
@@ -34,13 +34,12 @@ The bridge detects the model when it connects:
 On Windows, you need the following hardware and software:
 
 - 64-bit Windows and Python 3.10 or later.
-- An NVIDIA GPU with NVENC support, or an AMD GPU with AMF support.
-- FFmpeg with `gfxcapture` and `h264_nvenc`, or `ddagrab` and `h264_amf` for AMD. To install it, run `winget install Gyan.FFmpeg`.
+- FFmpeg with `gfxcapture` or `ddagrab` and at least one H.264 encoder (`h264_nvenc`, `h264_amf`, `h264_qsv` or `libx264`). To install it, run `winget install Gyan.FFmpeg`.
 - [DJI Assistant 2 (Consumer Drones Series)](https://www.dji.com/downloads/softwares/dji-assistant-2-consumer-drones-series), which installs the DJI USB driver 5.0.0.7. See [USB and driver requirements](docs/PROTOCOL.md#usb-and-session).
 
 Tests used FFmpeg build `2026-11-05-git-0893feba65`, NVIDIA driver 610.74, and AMD driver 32.0.21045.16010 on a Radeon RX 6700 XT.
 
-If only the AMD driver is installed, the bridge uses AMF with Desktop Duplication (`ddagrab`). Otherwise, it uses NVENC with Graphics Capture (`gfxcapture`). To choose a different encoder or capture method, pass `--encoder` or `--capture`.
+Automatic tests a frame with NVIDIA NVENC, AMD AMF and Intel Quick Sync until one succeeds, then falls back to CPU encoding if none work. With only an AMD driver, AMF and Desktop Duplication (`ddagrab`) come first. Other systems default to Windows Graphics Capture (`gfxcapture`). The capture method stays the same when the encoder changes.
 
 On macOS, you need the following:
 
@@ -59,7 +58,9 @@ To stream from Windows without installing Python or FFmpeg, use the Goggles Brid
 2. Download `GogglesBridge-VERSION-Setup.exe` from [Releases](https://github.com/Ammaar-Alam/goggles-bridge/releases), and then run it. The installer isn't signed, so Windows might show a SmartScreen warning.
 3. Open Goggles Bridge, and then follow the setup guide.
 
-The app requires 64-bit Windows 10 or 11, an NVIDIA or AMD GPU, and the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
+The app requires 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
+
+In builds after 0.3.2, leave **Advanced > Encoder** on **Automatic** or select an encoder to use it exclusively. On laptops without NVENC, such as the GeForce MX350, try **Intel Quick Sync** if available or **CPU (x264)**. If CPU encoding slows your simulator, try 60 fps.
 
 If FFmpeg says your NVIDIA driver is too old, install the newest driver available for your GPU and retry. GTX 1060 and 1080 users whose drivers couldn't run the bundled FFmpeg reported success with `ffmpeg-8.1-full_build.zip` from [Gyan's FFmpeg 8.1 release](https://github.com/GyanD/codexffmpeg/releases/tag/8.1).
 
@@ -135,7 +136,7 @@ Use these options to adjust the stream:
 | `--display` | Monitor index, starting at `0` |
 | `--hide-cursor` | Hide the mouse pointer |
 | `--capture` | Windows: `gfxcapture` or `ddagrab`. macOS: `screencapturekit` or `avfoundation` |
-| `--encoder` | Windows: `nvenc` or `amf`. The default depends on the installed GPU driver |
+| `--encoder` | Windows: `nvenc`, `amf`, `qsv` or `x264`. Omit for automatic selection |
 
 Run `python scripts/stream_desktop.py --help` for all options.
 
@@ -144,7 +145,7 @@ These values set the stream rate, not the goggles' panel refresh rate. Lower
 rates provide more bits per frame at the same bitrate, but increase the time
 between frames. The 100 fps target has the shortest frame interval.
 
-Windows encoding uses gradual refresh to reduce periodic compression blur. It
+NVENC uses gradual refresh to reduce periodic compression blur. It
 also sends a keyframe every three seconds, and more often in the first three,
 so the goggles can start decoding at any point. To change the interval, use
 `--keyframe-seconds`.

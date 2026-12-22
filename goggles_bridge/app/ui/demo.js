@@ -22,9 +22,9 @@
       ffmpeg: { needed: !mac, ok: true },
       attached: !['unplugged', 'fresh'].includes(frozen) },
     displays,
-    options: { fps: 100, bitrate_mbps: null, capture: 'gfxcapture', display_index: 0, show_cursor: true, preset: 'p1',
+    options: { encoder: null, fps: 100, bitrate_mbps: null, capture: 'gfxcapture', display_index: 0, show_cursor: true, preset: 'p1',
       keyframe_seconds: 3, low_latency: true, usb_write_size: 16384, h264_profile: 'high', adaptive_quant: false },
-    choices: { fps: [60, 75, 90, 100], capture: ['gfxcapture', 'ddagrab'], preset: ['p1', 'p4'], keyframe_seconds: [1, 3],
+    choices: { encoder: [null, 'nvenc', 'amf', 'qsv', 'x264'], fps: [60, 75, 90, 100], capture: ['gfxcapture', 'ddagrab'], preset: ['p1', 'p4'], keyframe_seconds: [1, 3],
       h264_profile: ['baseline', 'high'], usb_write_size: [2048, 16384], bitrates },
     frame_limit: 56000, phase: 'idle', problem: null, device: ['unplugged', 'fresh', 'nodriver', 'noscreen'].includes(frozen) ? null : device,
     stats: null, oversize: 0, log: null,
@@ -34,7 +34,7 @@
 
   const tick = () => { state.stats = { fps: state.options.fps - Math.random(), send_ms_p95: .6 + Math.random() * .2, frame_bytes_max: 41000 + Math.random() * 4000 }; };
   function stream() {
-    Object.assign(state, { phase: 'streaming', problem: null, device });
+    Object.assign(state, { phase: 'streaming', encoder: state.options.encoder ?? 'nvenc', problem: null, device });
     tick();
     ticker = setInterval(tick, 5000);
   }
